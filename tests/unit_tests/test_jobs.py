@@ -547,9 +547,7 @@ def test_loader_max_pages_below_one_still_makes_one_request() -> None:
 
 @respx.mock
 def test_loader_follows_next_cursor_up_to_max_pages_keeping_params() -> None:
-    route = respx.post(API).mock(
-        side_effect=[ok([JOB], "c2"), ok([JOB_2], "c3"), ok([JOB], "c4")]
-    )
+    route = respx.post(API).mock(side_effect=[ok([JOB], "c2"), ok([JOB_2], "c3"), ok([JOB], "c4")])
     docs = SpicrawlJobsLoader(title="designer", workplace=["remote"], limit=1, max_pages=2).load()
 
     assert route.call_count == 2

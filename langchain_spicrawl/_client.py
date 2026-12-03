@@ -1,4 +1,7 @@
-"""Minimal client for ``POST /v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand``. Internal: use the loaders or the tools."""
+"""Minimal client for ``POST /v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand``.
+
+Internal: use the loaders or the tools.
+"""
 
 from __future__ import annotations
 
@@ -149,7 +152,9 @@ def _json(resp: httpx.Response) -> dict[str, Any]:
         body = resp.json()
     except ValueError as exc:
         msg = "Spicrawl API returned a body that is not JSON."
-        raise SpicrawlError(msg, status=resp.status_code, request_id=resp.headers.get("x-request-id")) from exc
+        raise SpicrawlError(
+            msg, status=resp.status_code, request_id=resp.headers.get("x-request-id")
+        ) from exc
     return body if isinstance(body, dict) else {}
 
 
@@ -281,7 +286,9 @@ class SpicrawlClient:
                     attempt += 1
 
     def jobs_search(self, params: dict[str, Any]) -> dict[str, Any]:
-        """``POST /v1/jobs/search``: one page of postings (``jobs``, ``next_cursor``, ``credits_used``).
+        """``POST /v1/jobs/search``: one page of postings.
+
+        The answer holds ``jobs``, ``next_cursor`` and ``credits_used``.
 
         Fields that are ``None``, ``""`` or empty are dropped. Raises :class:`SpicrawlError`.
         """

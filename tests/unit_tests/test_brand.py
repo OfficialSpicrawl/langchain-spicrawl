@@ -208,9 +208,7 @@ async def test_tool_ainvoke() -> None:
 
 @respx.mock
 async def test_tool_ainvoke_error_text() -> None:
-    respx.post(API).mock(
-        return_value=problem("ERR::AUTH::INVALID_KEY", 401, retryable=False)
-    )
+    respx.post(API).mock(return_value=problem("ERR::AUTH::INVALID_KEY", 401, retryable=False))
     out = await SpicrawlBrandTool().ainvoke({"url": "https://example.com"})
     assert out.startswith("ERR::AUTH::INVALID_KEY")
 

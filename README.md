@@ -160,8 +160,12 @@ It follows `next_cursor` for up to `max_pages` requests (default 1).
 from langchain_spicrawl import SpicrawlJobsLoader
 
 docs = SpicrawlJobsLoader(
-    title="data engineer", workplace=["remote"], posted_within="7d",
-    limit=50, max_pages=3, include_description=True,
+    title="data engineer",
+    workplace=["remote"],
+    posted_within="7d",
+    limit=50,
+    max_pages=3,
+    include_description=True,
 ).load()
 print(docs[0].metadata["apply_url"])
 ```
