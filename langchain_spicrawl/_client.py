@@ -1,4 +1,7 @@
-"""Minimal client for ``POST /v1/scrape``. Internal: use the loader or the tool."""
+"""Minimal client for ``POST /v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand``.
+
+Internal: use the loaders or the tools.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ MAX_RETRY_WAIT = 30.0
 
 
 class SpicrawlError(Exception):
-    """A failed scrape.
+    """A failed API call.
 
     ``code`` is the API's stable error code (``ERR::FAMILY::NAME``) or one of
     ``TARGET_STATUS`` (the site answered 4xx/5xx) and ``CONNECTION`` (no response).
@@ -103,6 +106,11 @@ def _problem(resp: httpx.Response) -> SpicrawlError:
     )
 
 
+def _compact(params: dict[str, Any]) -> dict[str, Any]:
+    """Drop unset fields: the API treats ``None``, ``""`` and ``[]`` as omitted."""
+    return {k: v for k, v in params.items() if v is not None and v != "" and v != []}
+
+
 def _parse(url: str, resp: httpx.Response) -> ScrapeResult:
     if not resp.is_success:
         raise _problem(resp)
@@ -136,6 +144,20 @@ def _parse(url: str, resp: httpx.Response) -> ScrapeResult:
     )
 
 
+def _json(resp: httpx.Response) -> dict[str, Any]:
+    """The JSON body of a successful ``/v1/jobs/search`` or ``/v1/brand`` response."""
+    if not resp.is_success:
+        raise _problem(resp)
+    try:
+        body = resp.json()
+    except ValueError as exc:
+        msg = "Spicrawl API returned a body that is not JSON."
+        raise SpicrawlError(
+            msg, status=resp.status_code, request_id=resp.headers.get("x-request-id")
+        ) from exc
+    return body if isinstance(body, dict) else {}
+
+
 def _wait(err: SpicrawlError, attempt: int, max_retries: int) -> float | None:
     """Seconds to wait before retrying, or ``None`` to raise.
 
@@ -150,7 +172,7 @@ def _wait(err: SpicrawlError, attempt: int, max_retries: int) -> float | None:
 
 
 class SpicrawlClient:
-    """Sync and async ``/v1/scrape`` calls with retries."""
+    """Sync and async ``/v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand`` calls with retries."""
 
     # ponytail: one HTTP connection per call; share a client if a loader scrapes thousands of URLs
     # (for that, use the batch API instead).
@@ -218,3 +240,68 @@ class SpicrawlClient:
                         raise
                     await asyncio.sleep(wait)
                     attempt += 1
+
+    def _json_request(self, body: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "headers": {
+                "Authorization": f"Bearer {self._api_key}",
+                "Accept": "application/json",
+                "User-Agent": f"langchain-spicrawl/{VERSION}",
+            },
+            "json": body,
+        }
+
+    def _post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        attempt = 0
+        with httpx.Client(base_url=self.base_url, timeout=self.timeout) as http:
+            while True:
+                try:
+                    return _json(http.post(path, **self._json_request(body)))
+                except httpx.HTTPError as exc:
+                    raise SpicrawlError(
+                        f"Could not reach Spicrawl: {exc}", code="CONNECTION"
+                    ) from exc
+                except SpicrawlError as err:
+                    wait = _wait(err, attempt, self.max_retries)
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
+                    attempt += 1
+
+    async def _apost_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        attempt = 0
+        async with httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout) as http:
+            while True:
+                try:
+                    return _json(await http.post(path, **self._json_request(body)))
+                except httpx.HTTPError as exc:
+                    raise SpicrawlError(
+                        f"Could not reach Spicrawl: {exc}", code="CONNECTION"
+                    ) from exc
+                except SpicrawlError as err:
+                    wait = _wait(err, attempt, self.max_retries)
+                    if wait is None:
+                        raise
+                    await asyncio.sleep(wait)
+                    attempt += 1
+
+    def jobs_search(self, params: dict[str, Any]) -> dict[str, Any]:
+        """``POST /v1/jobs/search``: one page of postings.
+
+        The answer holds ``jobs``, ``next_cursor`` and ``credits_used``.
+
+        Fields that are ``None``, ``""`` or empty are dropped. Raises :class:`SpicrawlError`.
+        """
+        return self._post_json("/v1/jobs/search", _compact(params))
+
+    async def ajobs_search(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Async :meth:`jobs_search`."""
+        return await self._apost_json("/v1/jobs/search", _compact(params))
+
+    def brand(self, url: str, include: list[str] | None = None) -> dict[str, Any]:
+        """``POST /v1/brand``: a site's brand assets. ``include`` limits the sections."""
+        return self._post_json("/v1/brand", _compact({"url": url, "include": include}))
+
+    async def abrand(self, url: str, include: list[str] | None = None) -> dict[str, Any]:
+        """Async :meth:`brand`."""
+        return await self._apost_json("/v1/brand", _compact({"url": url, "include": include}))
