@@ -9,6 +9,9 @@ This package provides:
 |---|---|---|
 | Document loader | `SpicrawlLoader` | Turn URLs into `Document` objects (markdown content plus metadata) for RAG and indexing |
 | Tool | `SpicrawlScrapeTool` | Let an agent open a URL and read it |
+| Tool | `SpicrawlJobSearchTool` | Let an agent search job postings (remote, region, skills, salary, ...) |
+| Tool | `SpicrawlBrandTool` | Let an agent get a site's logos, colors, fonts and social links |
+| Document loader | `SpicrawlJobsLoader` | Turn job-search results into `Document` objects, one per posting |
 
 ## Installation
 
@@ -125,6 +128,57 @@ because the page is built by JavaScript). Everything else is fixed by you at con
 Failures (a blocked page, an exhausted credit allowance, a bad key) are returned to the model as the
 tool's text output, for example `ERR::LIMIT::QUOTA_EXCEEDED: ...`, so the agent can react instead of
 crashing the run.
+
+## Job search
+
+`SpicrawlJobSearchTool` searches Spicrawl's index of open job postings. Tell the model to use it, not
+the scrape tool, to find jobs. It returns one line per posting (`title — company — location —
+workplace — apply_url`), then `next_cursor: ...` when there are more, and the credits used.
+
+```python
+from langchain_spicrawl import SpicrawlJobSearchTool
+
+tool = SpicrawlJobSearchTool()
+print(tool.invoke({"title": "ui ux designer", "workplace": ["remote"], "limit": 10}))
+# 'UI/UX Designer — Acme — Remote (EU) — remote — https://jobs.acme.com/apply/123
+#  ...
+#  next_cursor: eyJ...
+#  credits used: 2'
+```
+
+Arguments: `title`, `region`, `country`, `workplace` (`remote`, `hybrid`, `onsite`), `posted_within`
+(`1h`..`72h`, `1d`..`30d`), `skills`, `seniority`, `employment_type`, `visa_sponsorship`,
+`salary_min`, `salary_currency`, `limit` (1 to 50) and `cursor`. Remote or work-from-home is
+`workplace=["remote"]`. A search costs 2 credits.
+
+`SpicrawlJobsLoader` takes the same filters and makes them `Document`s: `page_content` is the title,
+company and location (plus the description with `include_description=True`), `metadata` is the
+posting's fields (`apply_url`, `platform`, `workplace`, `skills`, `salary`, `posted_at`, ...).
+It follows `next_cursor` for up to `max_pages` requests (default 1).
+
+```python
+from langchain_spicrawl import SpicrawlJobsLoader
+
+docs = SpicrawlJobsLoader(
+    title="data engineer", workplace=["remote"], posted_within="7d",
+    limit=50, max_pages=3, include_description=True,
+).load()
+print(docs[0].metadata["apply_url"])
+```
+
+## Brand
+
+`SpicrawlBrandTool` returns a site's identity, logos, icons, colors, fonts, images, videos and social
+links as a JSON string. Links only, nothing is downloaded. `include` limits the sections.
+
+```python
+from langchain_spicrawl import SpicrawlBrandTool
+
+SpicrawlBrandTool().invoke({"url": "https://example.com", "include": ["logos", "colors"]})
+# '{"url": "https://example.com", "final_url": "https://example.com/", "logos": [...], "colors": [...], ...}'
+```
+
+A brand call renders the page in a full browser and costs 8 credits.
 
 ## Cost, retries and errors
 
