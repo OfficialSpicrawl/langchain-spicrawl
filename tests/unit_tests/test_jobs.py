@@ -118,7 +118,7 @@ async def test_client_ajobs_search_sends_only_set_fields() -> None:
         {"title": "designer", "region": "", "seniority": [], "cursor": None}
     )
     assert body["jobs"] == [JOB]
-    assert sent(route) == {"title": "designer", "limit": 25}
+    assert sent(route) == {"title": "designer"}
 
 
 @pytest.mark.parametrize(("code", "status"), ERRORS)
