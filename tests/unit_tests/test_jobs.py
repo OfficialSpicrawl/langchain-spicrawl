@@ -118,7 +118,7 @@ async def test_client_ajobs_search_sends_only_set_fields() -> None:
         {"title": "designer", "region": "", "seniority": [], "cursor": None}
     )
     assert body["jobs"] == [JOB]
-    assert sent(route) == {"title": "designer"}
+    assert sent(route) == {"title": "designer", "limit": 25}
 
 
 @pytest.mark.parametrize(("code", "status"), ERRORS)
@@ -405,7 +405,7 @@ async def test_tool_ainvoke() -> None:
     out = await SpicrawlJobSearchTool().ainvoke({"title": "designer", "skills": []})
     assert out.startswith("UI/UX Designer")
     assert "next_cursor: c2" in out
-    assert sent(route) == {"title": "designer"}
+    assert sent(route) == {"title": "designer", "limit": 25}
 
 
 @respx.mock
