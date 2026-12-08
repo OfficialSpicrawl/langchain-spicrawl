@@ -1,25 +1,48 @@
 name: Publish
 
-# Runs only when a version tag is pushed, e.g. v0.1.0.
+# A version bump merged to main publishes it and then tags it v<version>.
+# A version that already has its tag is skipped.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+
+concurrency: publish
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
-      contents: read
+      contents: write # push the release tag
       id-token: write # PyPI trusted publishing
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
-      - name: Tag must match pyproject version
-        run: test "v$(uv run python -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')" = "${GITHUB_REF_NAME}"
+      - name: Read the version and look for its tag
+        id: v
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+            echo "v$version is already released"
+          else
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
       - run: make lint
+        if: steps.v.outputs.release
       - run: make test
+        if: steps.v.outputs.release
       - run: uv build
+        if: steps.v.outputs.release
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.v.outputs.release
+        with:
+          skip-existing: true # a rerun after a failed tag step
+      - name: Tag the release
+        if: steps.v.outputs.release
+        run: |
+          git tag "${{ steps.v.outputs.tag }}"
+          git push origin "${{ steps.v.outputs.tag }}"

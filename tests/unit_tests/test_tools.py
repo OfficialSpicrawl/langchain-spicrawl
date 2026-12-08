@@ -6,6 +6,7 @@ import pytest
 import respx
 from langchain_core.messages import ToolMessage
 from langchain_tests.unit_tests import ToolsUnitTests
+from pydantic import ValidationError
 
 from langchain_spicrawl import SpicrawlScrapeTool
 
@@ -43,14 +44,17 @@ def test_invoke_returns_markdown() -> None:
         "main_content_only": True,
         "url": "https://example.com/pricing",
         "response_format": "markdown",
+        "mode": "auto",
     }
 
 
 @respx.mock
-def test_js_render_argument_reaches_the_api() -> None:
+def test_render_argument_reaches_the_api_and_turns_auto_off() -> None:
     route = respx.post(API).mock(return_value=httpx.Response(200, text=PAGE, headers=OK))
-    SpicrawlScrapeTool().invoke({"url": "https://example.com", "js_render": True})
-    assert json.loads(route.calls.last.request.content)["js_render"] is True
+    SpicrawlScrapeTool().invoke({"url": "https://example.com", "render": True})
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["js_render"] is True
+    assert "mode" not in sent
 
 
 @respx.mock
@@ -73,9 +77,9 @@ def test_long_pages_are_truncated() -> None:
 
 
 @respx.mock
-def test_empty_page_suggests_js_render() -> None:
+def test_empty_page_suggests_render() -> None:
     respx.post(API).mock(return_value=httpx.Response(200, text="  \n", headers=OK))
-    assert "js_render=true" in SpicrawlScrapeTool().invoke({"url": "https://example.com"})
+    assert "render=true" in SpicrawlScrapeTool().invoke({"url": "https://example.com"})
 
 
 @respx.mock
@@ -119,3 +123,50 @@ def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SPICRAWL_API_KEY")
     with pytest.raises(ValueError, match="SPICRAWL_API_KEY"):
         SpicrawlScrapeTool()
+
+
+def test_unknown_arguments_are_refused() -> None:
+    with pytest.raises(ValidationError):
+        SpicrawlScrapeTool().invoke({"url": "https://example.com", "js_render": True})
+
+
+@respx.mock
+def test_actions_and_body_reach_the_api_in_its_shape() -> None:
+    route = respx.post(API).mock(return_value=httpx.Response(200, text=PAGE, headers=OK))
+    tool = SpicrawlScrapeTool()
+    click = {"type": "click", "selector": "#more", "timeout_ms": 5}
+    tool.invoke({"url": "https://example.com", "actions": [click]})
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["actions"] == [{"click": {"selector": "#more"}, "timeout_ms": 5}]
+    tool.invoke({"url": "https://example.com", "method": "POST", "body": {"q": 1}})
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["response_format"] == "html"
+    assert "mode" not in sent
+
+
+@respx.mock
+def test_screenshot_bytes_go_to_the_artifact() -> None:
+    body = {"content": "x", "screenshots": [{"format": "png", "data": "QUJD"}]}
+    route = respx.post(API).mock(return_value=httpx.Response(200, json=body))
+    tool = SpicrawlScrapeTool()
+    msg = tool.invoke(
+        {
+            "args": {"url": "https://example.com", "screenshot": True},
+            "id": "1",
+            "name": tool.name,
+            "type": "tool_call",
+        }
+    )
+    assert "QUJD" not in str(msg.content)
+    assert msg.artifact == {"screenshots": [{"format": "png", "data": "QUJD"}]}
+    assert json.loads(route.calls.last.request.content)["js_render"] is True
+
+
+@respx.mock
+def test_blocked_target_is_an_error_unless_allowed() -> None:
+    headers = {**OK, "x-target-status": "404", "x-engine": "fetch"}
+    respx.post(API).mock(return_value=httpx.Response(200, text="gone", headers=headers))
+    tool = SpicrawlScrapeTool()
+    assert "answered HTTP 404" in tool.invoke({"url": "https://example.com"})
+    args = {"url": "https://example.com", "allowed_status_codes": [404]}
+    assert tool.invoke(args) == "gone"

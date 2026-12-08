@@ -12,6 +12,10 @@ This package provides:
 | Tool | `SpicrawlJobSearchTool` | Let an agent search job postings (remote, region, skills, salary, ...) |
 | Tool | `SpicrawlBrandTool` | Let an agent get a site's logos, colors, fonts and social links |
 | Document loader | `SpicrawlJobsLoader` | Turn job-search results into `Document` objects, one per posting |
+| Tool | `SpicrawlMapTool` | Let an agent list a site's URLs |
+| Tool | `SpicrawlCrawlTool` | Let an agent read several pages of one site |
+| Document loader | `SpicrawlCrawlLoader` | Crawl a site into `Document` objects, one per page |
+| Toolkit | `SpicrawlToolkit` | Give an agent the whole API: batch, monitors, webhooks, sessions, cloud browser, usage, request log |
 
 ## Installation
 
@@ -113,14 +117,20 @@ tool.invoke({"url": "https://example.com"})
 # 'Example Domain\n\nThis domain is for use in documentation examples without needing permission. ...'
 ```
 
-The model sees two arguments: `url` and `js_render` (set only when the first attempt came back empty
-because the page is built by JavaScript). Everything else is fixed by you at construction:
+The model sees the `POST /v1/scrape` options: `url`, `render`, `format` (`markdown`, `text`, `html`,
+`json`, `pdf`), `main_content_only`, `include_tags`, `exclude_tags`, `links`, `extract`, `autoparse`,
+`screenshot*`, `actions`, `network_capture`, `method`, `body`, `custom_headers`, `session_id`,
+`proxy`, `cache`, `wait*` and more. Unless it picks a rendering tier, the call runs `mode=auto`.
+A `method` other than GET, HEAD or OPTIONS, and `actions` that click or fill, can change state on the
+target site. Screenshot and PDF bytes are on `ToolMessage.artifact`, not in the model's context.
+
+You set the rest at construction:
 
 | Parameter | Default | Meaning |
 |---|---|---|
 | `api_key` | `$SPICRAWL_API_KEY` | Spicrawl API key. Held as a `SecretStr`, never printed. |
 | `base_url` | `$SPICRAWL_BASE_URL` or `https://api.spicrawl.com` | API base URL. |
-| `scrape_options` | `{}` | Extra `POST /v1/scrape` fields for every call. `response_format` is always `markdown`. |
+| `scrape_options` | `{}` | Extra `POST /v1/scrape` fields for every call. The model's own arguments win. |
 | `max_chars` | `30000` | The page is cut to this length, with a notice, before it reaches the model. |
 | `timeout` | `120` | Seconds to wait for each response. |
 | `max_retries` | `2` | Retries of errors the API marks `retryable`. |
@@ -184,12 +194,83 @@ SpicrawlBrandTool().invoke({"url": "https://example.com", "include": ["logos", "
 
 A brand call renders the page in a full browser and costs 8 credits.
 
+## Map and crawl
+
+`SpicrawlMapTool` lists a site's URLs (from its sitemaps and the start page's links) without reading
+the pages. Arguments: `url`, `limit` (API default 1000, at most 10000), `include_paths`,
+`exclude_paths`, `sitemap`, `allow_subdomains`, `render`.
+
+```python
+from langchain_spicrawl import SpicrawlMapTool
+
+SpicrawlMapTool().invoke({"url": "https://docs.example.com", "include_paths": ["/docs/*"]})
+# 'https://docs.example.com/\nhttps://docs.example.com/docs/intro\n2 of 2 URLs shown\ncredits used: 3'
+```
+
+`SpicrawlCrawlTool` follows links from `url` and returns the pages' text. Arguments: `url`, `limit`
+(default 10, at most 50), `include_paths`, `exclude_paths`. You set `max_credits` (100), `max_chars`
+(30000, shared between the pages), `wait_timeout` (300 seconds) and `scrape_options` when you create
+it. The call blocks while the crawl runs.
+
+`SpicrawlCrawlLoader` does the same for indexing, with no output limit:
+
+```python
+from langchain_spicrawl import SpicrawlCrawlLoader
+
+docs = SpicrawlCrawlLoader(
+    "https://docs.example.com", limit=50, include_paths=["/docs/*"], max_credits=100
+).load()
+print(docs[0].metadata["source"], docs[0].metadata.get("title"))
+```
+
+It takes the [crawl parameters](https://docs.spicrawl.com/guides/crawl) (`limit` defaults to 10),
+plus `wait_timeout` (600 seconds), `poll_interval` (2 seconds) and `continue_on_failure`. A crawl that
+fails, is cancelled or outlasts `wait_timeout` raises `SpicrawlError` with `code` `CRAWL_FAILED`,
+`CRAWL_CANCELLED` or `CRAWL_TIMED_OUT`; with `continue_on_failure=True` the pages it finished are
+loaded instead. A crawl that is no longer waited for is cancelled, so it stops spending credits.
+
+Each page costs 1 credit (3 with `js_render`), and `robots.txt` and each sitemap file cost 1.
+An organization can run 2 crawls at once.
+
+## Toolkit
+
+`SpicrawlToolkit` gives an agent the whole API. Tool names and arguments match the Spicrawl MCP server.
+
+```python
+from langchain_spicrawl import SpicrawlToolkit
+
+tools = SpicrawlToolkit().get_tools()
+```
+
+| Area | Tools (`spicrawl_` prefix) |
+|---|---|
+| Pages and sites | `scrape`, `map`, `crawl_start`, `crawl_status`, `crawl_pages`, `crawls_list`, `brand`, `jobs_search` |
+| Batch | `batch_submit`, `batch_list`, `batch_status`, `batch_results`, `batch_task_content`, `batch_retry`, `batch_add_items`, `batch_close` |
+| Sessions | `session_create`, `session_list`, `session_get` |
+| Cloud browser | `browser_connect_url`, `browser_live_view`, `browser_control` |
+| Usage and request log | `usage`, `usage_summary`, `usage_reconciliation`, `requests_list`, `request_get` |
+| Webhooks (`webhooks` scope) | `webhooks_list`, `webhook_get`, `webhook_update`, `webhook_test`, `webhook_deliveries` |
+| Monitors (`monitors` scope) | `monitors_list`, `monitor_get`, `monitor_create`, `monitor_update`, `monitor_check`, `monitor_changes`, `monitor_pages`, `monitors_latest_changes`, `monitor_review` |
+
+Left out unless you ask:
+
+- `include_destructive=True`: `crawl_cancel`, `batch_cancel`, `session_release`, `session_delete`,
+  `webhook_delete`, `monitor_delete`.
+- `include_secrets=True`: `webhook_create` (returns the signing secret) and `session_context` (returns
+  login cookies).
+- Both: `webhook_rotate_secret`.
+
+The browser tools are in the default set; their URLs carry a single-use token, never your API key.
+`SpicrawlCrawlTool` (`spicrawl_crawl`, one blocking call) is not in the toolkit; add it yourself if you
+prefer it to start, status and pages.
+
 ## Cost, retries and errors
 
 - A plain fetch costs 1 credit and `js_render` costs 3. Failures cost 0. A cached result is billed at
   the price of the fetch that stored it. See [Credits](https://docs.spicrawl.com/credits).
 - Only errors the API marks `retryable` are retried, after `Retry-After`. A dropped connection is never
-  retried, because the scrape may already have run and been billed.
+  retried, because the scrape may already have run and been billed. Reading a crawl's status and pages
+  is free to repeat, so those reads are retried.
 - A site that answers 4xx or 5xx (an access-denied page, a 404) is raised as `SpicrawlError` with
   `code == "TARGET_STATUS"`, not returned as content.
 - Every `SpicrawlError` carries `code` (for example `ERR::LIMIT::RATE_LIMITED`), `status`, `retryable`
