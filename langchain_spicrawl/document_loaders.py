@@ -17,6 +17,7 @@ from langchain_spicrawl._client import (
     ScrapeResult,
     SpicrawlClient,
     SpicrawlError,
+    crawl_problem,
 )
 
 logger = logging.getLogger(__name__)
@@ -265,3 +266,132 @@ class SpicrawlJobsLoader(BaseLoader):
             cursor = body.get("next_cursor")
             if not cursor:
                 return
+
+
+def _crawl_document(page: dict[str, Any], crawl_id: str) -> Document:
+    metadata: dict[str, Any] = {
+        **(page.get("metadata") or {}),  # title, description, lang, canonical, content_truncated
+        "source": page.get("url"),
+        "crawl_id": crawl_id,
+        "depth": page.get("depth"),
+        "target_status": page.get("target_status"),
+        "credits_charged": page.get("credits"),
+        "links": page.get("links"),
+    }
+    return Document(
+        page_content=page.get("content") or "",
+        metadata={k: v for k, v in metadata.items() if v is not None},
+    )
+
+
+class SpicrawlCrawlLoader(BaseLoader):
+    """Crawl a site with the Spicrawl API and load one `Document` per page.
+
+    Instantiate:
+        .. code-block:: python
+
+            from langchain_spicrawl import SpicrawlCrawlLoader
+
+            loader = SpicrawlCrawlLoader(
+                "https://docs.example.com", limit=50, include_paths=["/docs/*"]
+            )
+            docs = loader.load()
+
+    The crawl runs on Spicrawl's side. The loader starts it, polls until it ends, then reads the
+    ``done`` pages. Each load starts a new crawl and is billed: 1 credit per page (3 with
+    ``js_render``), plus 1 for ``robots.txt`` and for each sitemap file. A crawl still running
+    after ``wait_timeout`` is cancelled. An organization can run 2 crawls at once.
+
+    Metadata keys: ``source`` (the page URL), ``crawl_id``, ``depth``, ``target_status``,
+    ``credits_charged``, ``title``, ``description``, ``lang``, ``canonical``,
+    ``content_truncated`` and ``links``; a key with no value is left out.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        limit: int = 10,
+        max_depth: int | None = None,
+        include_paths: list[str] | None = None,
+        exclude_paths: list[str] | None = None,
+        allow_subdomains: bool | None = None,
+        sitemap: str | None = None,
+        ignore_query_params: bool | None = None,
+        max_credits: int | None = None,
+        scrape_options: dict[str, Any] | None = None,
+        continue_on_failure: bool = False,
+        wait_timeout: float = 600.0,
+        poll_interval: float = 2.0,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+    ) -> None:
+        """Create a loader.
+
+        Args:
+            url: Where the crawl starts.
+            limit: Most pages to crawl. The ceiling depends on your plan.
+            max_depth: Link hops from ``url``, 0 to 10 (API default 3).
+            include_paths: Crawl only paths that match; ``*`` matches any characters.
+            exclude_paths: Skip paths that match.
+            allow_subdomains: Also crawl subdomains of the start host.
+            sitemap: ``include`` (API default), ``skip`` or ``only``.
+            ignore_query_params: Treat URLs that differ only in the query string as one page.
+            max_credits: Hard cap on the credits the crawl may spend.
+            scrape_options: How each page is fetched: ``response_format`` (``markdown``,
+                ``html``, ``text``), ``main_content_only``, ``js_render``, ``wait_for``,
+                ``timeout``, ``mode`` and ``links``.
+            continue_on_failure: When the crawl fails, is cancelled or times out, log it and load
+                the pages it finished instead of raising.
+            wait_timeout: Seconds to wait for the crawl before cancelling it.
+            poll_interval: Seconds between status checks.
+            api_key: Spicrawl API key. Defaults to the ``SPICRAWL_API_KEY`` environment variable.
+            base_url: API base URL. Defaults to ``SPICRAWL_BASE_URL`` or ``https://api.spicrawl.com``.
+            timeout: Seconds to wait for each response.
+            max_retries: Retries of errors the API marks retryable, and of failed reads.
+        """
+        key = api_key or os.environ.get("SPICRAWL_API_KEY")
+        if not key:
+            msg = "No API key: pass api_key=... or set the SPICRAWL_API_KEY environment variable."
+            raise ValueError(msg)
+        self.url = url
+        self.limit = limit
+        self.params: dict[str, Any] = {
+            "max_depth": max_depth,
+            "include_paths": include_paths,
+            "exclude_paths": exclude_paths,
+            "allow_subdomains": allow_subdomains,
+            "sitemap": sitemap,
+            "ignore_query_params": ignore_query_params,
+            "max_credits": max_credits,
+            "scrape_options": scrape_options,
+        }
+        self.continue_on_failure = continue_on_failure
+        self.wait_timeout = wait_timeout
+        self.poll_interval = poll_interval
+        self._client = SpicrawlClient(key, base_url, timeout=timeout, max_retries=max_retries)
+
+    def _check(self, crawl: dict[str, Any]) -> None:
+        err = crawl_problem(crawl)
+        if err is None:
+            return
+        if not self.continue_on_failure:
+            raise err
+        logger.warning("Loading the finished pages only. %s", err)
+
+    def lazy_load(self) -> Iterator[Document]:
+        """Run the crawl, then yield one `Document` per finished page."""
+        crawl_id = self._client.crawl_start(self.url, self.limit, **self.params)["id"]
+        self._check(self._client.crawl_wait(crawl_id, self.wait_timeout, self.poll_interval))
+        for page in self._client.iter_done_pages(crawl_id):
+            yield _crawl_document(page, crawl_id)
+
+    async def alazy_load(self) -> AsyncIterator[Document]:
+        """Async :meth:`lazy_load`."""
+        started = await self._client.acrawl_start(self.url, self.limit, **self.params)
+        crawl_id = started["id"]
+        self._check(await self._client.acrawl_wait(crawl_id, self.wait_timeout, self.poll_interval))
+        async for page in self._client.aiter_done_pages(crawl_id):
+            yield _crawl_document(page, crawl_id)

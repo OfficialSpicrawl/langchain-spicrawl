@@ -1,4 +1,5 @@
-"""Minimal client for ``POST /v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand``.
+"""Minimal client for ``/v1/scrape``, ``/v1/jobs/search``, ``/v1/brand``, ``/v1/map`` and
+``/v1/crawl``.
 
 Internal: use the loaders or the tools.
 """
@@ -9,9 +10,12 @@ import asyncio
 import os
 import random
 import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import suppress
 from dataclasses import dataclass
 from importlib import metadata
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -31,7 +35,8 @@ class SpicrawlError(Exception):
     """A failed API call.
 
     ``code`` is the API's stable error code (``ERR::FAMILY::NAME``) or one of
-    ``TARGET_STATUS`` (the site answered 4xx/5xx) and ``CONNECTION`` (no response).
+    ``TARGET_STATUS`` (the site answered 4xx/5xx), ``CONNECTION`` (no response),
+    ``CRAWL_FAILED``, ``CRAWL_CANCELLED`` and ``CRAWL_TIMED_OUT``.
     """
 
     def __init__(
@@ -145,7 +150,7 @@ def _parse(url: str, resp: httpx.Response) -> ScrapeResult:
 
 
 def _json(resp: httpx.Response) -> dict[str, Any]:
-    """The JSON body of a successful ``/v1/jobs/search`` or ``/v1/brand`` response."""
+    """The JSON body of a successful response from one of the JSON routes."""
     if not resp.is_success:
         raise _problem(resp)
     try:
@@ -171,8 +176,30 @@ def _wait(err: SpicrawlError, attempt: int, max_retries: int) -> float | None:
     return err.retry_after if err.retry_after <= MAX_RETRY_WAIT else None
 
 
+def _allow_get_retry(method: str, err: SpicrawlError) -> None:
+    """A read bills nothing, so a dropped connection or a bare gateway error can be asked again."""
+    if method == "GET" and err.code in (None, "CONNECTION") and (err.status or 500) >= 500:
+        err.retryable = True
+
+
+def _crawl_path(crawl_id: str) -> str:
+    return f"/v1/crawl/{quote(crawl_id, safe='')}"
+
+
+def crawl_problem(crawl: dict[str, Any]) -> SpicrawlError | None:
+    """The error for a crawl that did not complete, or ``None``."""
+    status = crawl.get("status")
+    if status == "completed":
+        return None
+    reason = f": {crawl['error']}" if crawl.get("error") else ""
+    return SpicrawlError(
+        f"Crawl {crawl.get('id')} {str(status).replace('_', ' ')}{reason}",
+        code=f"CRAWL_{str(status).upper()}",
+    )
+
+
 class SpicrawlClient:
-    """Sync and async ``/v1/scrape``, ``/v1/jobs/search`` and ``/v1/brand`` calls with retries."""
+    """Sync and async Spicrawl API calls with retries."""
 
     # ponytail: one HTTP connection per call; share a client if a loader scrapes thousands of URLs
     # (for that, use the batch API instead).
@@ -241,44 +268,68 @@ class SpicrawlClient:
                     await asyncio.sleep(wait)
                     attempt += 1
 
-    def _json_request(self, body: dict[str, Any]) -> dict[str, Any]:
-        return {
+    def _json_request(
+        self, body: dict[str, Any] | None, params: dict[str, Any] | None
+    ) -> dict[str, Any]:
+        request: dict[str, Any] = {
             "headers": {
                 "Authorization": f"Bearer {self._api_key}",
                 "Accept": "application/json",
                 "User-Agent": f"langchain-spicrawl/{VERSION}",
             },
-            "json": body,
         }
+        if body is not None:
+            request["json"] = body
+        if params:
+            request["params"] = params
+        return request
 
-    def _post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _call(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         attempt = 0
+        request = self._json_request(body, params)
         with httpx.Client(base_url=self.base_url, timeout=self.timeout) as http:
             while True:
                 try:
-                    return _json(http.post(path, **self._json_request(body)))
-                except httpx.HTTPError as exc:
-                    raise SpicrawlError(
-                        f"Could not reach Spicrawl: {exc}", code="CONNECTION"
-                    ) from exc
+                    try:
+                        return _json(http.request(method, path, **request))
+                    except httpx.HTTPError as exc:
+                        raise SpicrawlError(
+                            f"Could not reach Spicrawl: {exc}", code="CONNECTION"
+                        ) from exc
                 except SpicrawlError as err:
+                    _allow_get_retry(method, err)
                     wait = _wait(err, attempt, self.max_retries)
                     if wait is None:
                         raise
                     time.sleep(wait)
                     attempt += 1
 
-    async def _apost_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _acall(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         attempt = 0
+        request = self._json_request(body, params)
         async with httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout) as http:
             while True:
                 try:
-                    return _json(await http.post(path, **self._json_request(body)))
-                except httpx.HTTPError as exc:
-                    raise SpicrawlError(
-                        f"Could not reach Spicrawl: {exc}", code="CONNECTION"
-                    ) from exc
+                    try:
+                        return _json(await http.request(method, path, **request))
+                    except httpx.HTTPError as exc:
+                        raise SpicrawlError(
+                            f"Could not reach Spicrawl: {exc}", code="CONNECTION"
+                        ) from exc
                 except SpicrawlError as err:
+                    _allow_get_retry(method, err)
                     wait = _wait(err, attempt, self.max_retries)
                     if wait is None:
                         raise
@@ -292,16 +343,153 @@ class SpicrawlClient:
 
         Fields that are ``None``, ``""`` or empty are dropped. Raises :class:`SpicrawlError`.
         """
-        return self._post_json("/v1/jobs/search", _compact(params))
+        return self._call("POST", "/v1/jobs/search", _compact(params))
 
     async def ajobs_search(self, params: dict[str, Any]) -> dict[str, Any]:
         """Async :meth:`jobs_search`."""
-        return await self._apost_json("/v1/jobs/search", _compact(params))
+        return await self._acall("POST", "/v1/jobs/search", _compact(params))
 
     def brand(self, url: str, include: list[str] | None = None) -> dict[str, Any]:
         """``POST /v1/brand``: a site's brand assets. ``include`` limits the sections."""
-        return self._post_json("/v1/brand", _compact({"url": url, "include": include}))
+        return self._call("POST", "/v1/brand", _compact({"url": url, "include": include}))
 
     async def abrand(self, url: str, include: list[str] | None = None) -> dict[str, Any]:
         """Async :meth:`brand`."""
-        return await self._apost_json("/v1/brand", _compact({"url": url, "include": include}))
+        return await self._acall("POST", "/v1/brand", _compact({"url": url, "include": include}))
+
+    def map(self, url: str, **params: Any) -> dict[str, Any]:
+        """``POST /v1/map``: a site's URLs.
+
+        The answer holds ``links`` (each with ``url``), ``total``, ``truncated``, ``complete`` and
+        ``credits_charged``. ``params`` are the other request fields; unset ones are dropped.
+        """
+        return self._call("POST", "/v1/map", _compact({"url": url, **params}))
+
+    async def amap(self, url: str, **params: Any) -> dict[str, Any]:
+        """Async :meth:`map`."""
+        return await self._acall("POST", "/v1/map", _compact({"url": url, **params}))
+
+    def crawl_start(self, url: str, limit: int, **params: Any) -> dict[str, Any]:
+        """``POST /v1/crawl``: start a crawl. The answer holds ``id`` and ``estimate_credits``."""
+        return self._call("POST", "/v1/crawl", _compact({"url": url, "limit": limit, **params}))
+
+    async def acrawl_start(self, url: str, limit: int, **params: Any) -> dict[str, Any]:
+        """Async :meth:`crawl_start`."""
+        body = _compact({"url": url, "limit": limit, **params})
+        return await self._acall("POST", "/v1/crawl", body)
+
+    def crawl_status(self, crawl_id: str) -> dict[str, Any]:
+        """``GET /v1/crawl/{id}``: ``status``, ``counts``, ``credits_used`` and ``error``."""
+        return self._call("GET", _crawl_path(crawl_id))
+
+    async def acrawl_status(self, crawl_id: str) -> dict[str, Any]:
+        """Async :meth:`crawl_status`."""
+        return await self._acall("GET", _crawl_path(crawl_id))
+
+    def crawl_pages(
+        self,
+        crawl_id: str,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """``GET /v1/crawl/{id}/pages``: one batch of pages, as ``data`` and ``next_cursor``."""
+        query = _compact({"status": status, "limit": limit, "cursor": cursor})
+        return self._call("GET", _crawl_path(crawl_id) + "/pages", params=query)
+
+    async def acrawl_pages(
+        self,
+        crawl_id: str,
+        *,
+        status: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Async :meth:`crawl_pages`."""
+        query = _compact({"status": status, "limit": limit, "cursor": cursor})
+        return await self._acall("GET", _crawl_path(crawl_id) + "/pages", params=query)
+
+    def crawl_cancel(self, crawl_id: str) -> dict[str, Any]:
+        """``POST /v1/crawl/{id}/cancel``. A crawl that already ended is a 409."""
+        return self._call("POST", _crawl_path(crawl_id) + "/cancel")
+
+    async def acrawl_cancel(self, crawl_id: str) -> dict[str, Any]:
+        """Async :meth:`crawl_cancel`."""
+        return await self._acall("POST", _crawl_path(crawl_id) + "/cancel")
+
+    def crawl_wait(
+        self, crawl_id: str, wait_timeout: float, poll_interval: float
+    ) -> dict[str, Any]:
+        """Poll until the crawl ends and return its status.
+
+        A crawl still running after ``wait_timeout`` seconds is cancelled (so it stops spending),
+        and returned with the status ``timed_out``. If polling itself fails, the crawl is
+        cancelled too (best effort) and the error is raised.
+        """
+        deadline = time.monotonic() + wait_timeout
+        try:
+            while True:
+                crawl = self.crawl_status(crawl_id)
+                if crawl.get("status") != "running":
+                    return crawl
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(poll_interval)
+        except BaseException:
+            with suppress(SpicrawlError):
+                self.crawl_cancel(crawl_id)
+            raise
+        try:
+            self.crawl_cancel(crawl_id)
+        except SpicrawlError as err:
+            if err.status != 409:
+                raise
+            return self.crawl_status(crawl_id)  # it ended between the last poll and the cancel
+        return {**crawl, "status": "timed_out"}
+
+    async def acrawl_wait(
+        self, crawl_id: str, wait_timeout: float, poll_interval: float
+    ) -> dict[str, Any]:
+        """Async :meth:`crawl_wait`."""
+        deadline = time.monotonic() + wait_timeout
+        try:
+            while True:
+                crawl = await self.acrawl_status(crawl_id)
+                if crawl.get("status") != "running":
+                    return crawl
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(poll_interval)
+        except BaseException:
+            with suppress(SpicrawlError):
+                await self.acrawl_cancel(crawl_id)
+            raise
+        try:
+            await self.acrawl_cancel(crawl_id)
+        except SpicrawlError as err:
+            if err.status != 409:
+                raise
+            return await self.acrawl_status(crawl_id)
+        return {**crawl, "status": "timed_out"}
+
+    def iter_done_pages(self, crawl_id: str) -> Iterator[dict[str, Any]]:
+        """Every ``done`` page of a crawl, following ``next_cursor``."""
+        cursor = None
+        while True:
+            body = self.crawl_pages(crawl_id, status="done", limit=50, cursor=cursor)
+            yield from body.get("data") or []
+            cursor = body.get("next_cursor")
+            if not cursor:
+                return
+
+    async def aiter_done_pages(self, crawl_id: str) -> AsyncIterator[dict[str, Any]]:
+        """Async :meth:`iter_done_pages`."""
+        cursor = None
+        while True:
+            body = await self.acrawl_pages(crawl_id, status="done", limit=50, cursor=cursor)
+            for page in body.get("data") or []:
+                yield page
+            cursor = body.get("next_cursor")
+            if not cursor:
+                return
