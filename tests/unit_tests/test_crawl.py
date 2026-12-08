@@ -161,7 +161,7 @@ async def test_loader_async() -> None:
 
 
 @pytest.mark.parametrize("status", ["failed", "cancelled"])
-@respx.mock(assert_all_called=False)
+@respx.mock
 def test_loader_crawl_that_did_not_complete(status: str) -> None:
     start()
     respx.get(ONE).mock(return_value=crawl(status, "robots.txt unreachable"))
@@ -172,7 +172,7 @@ def test_loader_crawl_that_did_not_complete(status: str) -> None:
     assert len(SpicrawlCrawlLoader(SITE, continue_on_failure=True).load()) == 1
 
 
-@respx.mock(assert_all_called=False)
+@respx.mock
 async def test_loader_timeout_cancels_the_crawl() -> None:
     start()
     respx.get(ONE).mock(return_value=crawl("running"))
