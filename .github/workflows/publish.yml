@@ -1,6 +1,6 @@
 name: Publish
 
-# Runs only when a version tag is pushed, e.g. v0.1.0.
+# Runs only when a version tag is pushed, e.g. v0.0.1.
 on:
   push:
     tags: ["v*"]
