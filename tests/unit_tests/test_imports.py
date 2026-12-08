@@ -1,6 +1,7 @@
 from langchain_spicrawl import __all__
 
 EXPECTED = [
+    "SpicrawlAPITool",
     "SpicrawlBrandInput",
     "SpicrawlBrandTool",
     "SpicrawlCrawlInput",
@@ -15,6 +16,7 @@ EXPECTED = [
     "SpicrawlMapTool",
     "SpicrawlScrapeInput",
     "SpicrawlScrapeTool",
+    "SpicrawlToolkit",
     "__version__",
 ]
 

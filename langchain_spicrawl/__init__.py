@@ -7,6 +7,7 @@ from langchain_spicrawl.document_loaders import (
     SpicrawlJobsLoader,
     SpicrawlLoader,
 )
+from langchain_spicrawl.toolkit import SpicrawlAPITool, SpicrawlToolkit
 from langchain_spicrawl.tools import (
     SpicrawlBrandInput,
     SpicrawlBrandTool,
@@ -21,6 +22,7 @@ from langchain_spicrawl.tools import (
 )
 
 __all__ = [
+    "SpicrawlAPITool",
     "SpicrawlBrandInput",
     "SpicrawlBrandTool",
     "SpicrawlCrawlInput",
@@ -35,5 +37,6 @@ __all__ = [
     "SpicrawlMapTool",
     "SpicrawlScrapeInput",
     "SpicrawlScrapeTool",
+    "SpicrawlToolkit",
     "__version__",
 ]

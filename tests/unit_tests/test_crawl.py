@@ -100,7 +100,7 @@ async def test_map_tool_output_and_body() -> None:
     expected = f"{SITE}/\n{SITE}/a\n2 of 7 URLs shown\ncredits used: 3"
     assert SpicrawlMapTool().invoke({"url": SITE}) == expected
     assert await SpicrawlMapTool().ainvoke({"url": SITE}) == expected
-    assert json.loads(route.calls.last.request.content) == {"url": SITE, "limit": 100}
+    assert json.loads(route.calls.last.request.content) == {"url": SITE}
 
 
 @respx.mock
@@ -116,7 +116,7 @@ def test_map_tool_error_is_text() -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "limit"), [(SpicrawlMapTool, 1001), (SpicrawlCrawlTool, 51), (SpicrawlCrawlTool, 0)]
+    ("tool", "limit"), [(SpicrawlMapTool, 10001), (SpicrawlCrawlTool, 51), (SpicrawlCrawlTool, 0)]
 )
 def test_tool_limits_are_bounded(
     tool: type[SpicrawlMapTool] | type[SpicrawlCrawlTool], limit: int

@@ -149,10 +149,22 @@ def _parse(url: str, resp: httpx.Response) -> ScrapeResult:
     )
 
 
+def _checked(resp: httpx.Response) -> httpx.Response:
+    """Raise for a failed call.
+
+    A completed scrape carries ``X-Engine``; with ``original_status`` it keeps the site's own 4xx or
+    5xx status and is still a success unless the body is a problem document.
+    """
+    relayed = "x-engine" in resp.headers and "problem+json" not in resp.headers.get(
+        "content-type", ""
+    )
+    if resp.is_success or relayed:
+        return resp
+    raise _problem(resp)
+
+
 def _json(resp: httpx.Response) -> dict[str, Any]:
     """The JSON body of a successful response from one of the JSON routes."""
-    if not resp.is_success:
-        raise _problem(resp)
     try:
         body = resp.json()
     except ValueError as exc:
@@ -284,20 +296,21 @@ class SpicrawlClient:
             request["params"] = params
         return request
 
-    def _call(
+    def send(
         self,
         method: str,
         path: str,
         body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> httpx.Response:
+        """One API call with retries. Returns the successful response; raises otherwise."""
         attempt = 0
         request = self._json_request(body, params)
         with httpx.Client(base_url=self.base_url, timeout=self.timeout) as http:
             while True:
                 try:
                     try:
-                        return _json(http.request(method, path, **request))
+                        return _checked(http.request(method, path, **request))
                     except httpx.HTTPError as exc:
                         raise SpicrawlError(
                             f"Could not reach Spicrawl: {exc}", code="CONNECTION"
@@ -310,20 +323,21 @@ class SpicrawlClient:
                     time.sleep(wait)
                     attempt += 1
 
-    async def _acall(
+    async def asend(
         self,
         method: str,
         path: str,
         body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    ) -> httpx.Response:
+        """Async :meth:`send`."""
         attempt = 0
         request = self._json_request(body, params)
         async with httpx.AsyncClient(base_url=self.base_url, timeout=self.timeout) as http:
             while True:
                 try:
                     try:
-                        return _json(await http.request(method, path, **request))
+                        return _checked(await http.request(method, path, **request))
                     except httpx.HTTPError as exc:
                         raise SpicrawlError(
                             f"Could not reach Spicrawl: {exc}", code="CONNECTION"
@@ -335,6 +349,24 @@ class SpicrawlClient:
                         raise
                     await asyncio.sleep(wait)
                     attempt += 1
+
+    def _call(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return _json(self.send(method, path, body, params))
+
+    async def _acall(
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return _json(await self.asend(method, path, body, params))
 
     def jobs_search(self, params: dict[str, Any]) -> dict[str, Any]:
         """``POST /v1/jobs/search``: one page of postings.
