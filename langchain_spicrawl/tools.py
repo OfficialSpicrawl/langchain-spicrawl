@@ -45,7 +45,9 @@ class _SpicrawlTool(BaseTool):
     ) -> str | dict[str, Any]:
         """Pass on only the arguments the caller set, so an explicit ``null`` stays one."""
         schema = self.args_schema
-        if isinstance(tool_input, str) or not isinstance(schema, type):
+        if isinstance(tool_input, str) or not (
+            isinstance(schema, type) and issubclass(schema, BaseModel)
+        ):
             return super()._parse_input(tool_input, tool_call_id)
         return schema.model_validate(tool_input).model_dump(exclude_unset=True)
 
