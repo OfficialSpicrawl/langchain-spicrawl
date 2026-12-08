@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from langchain_core.callbacks import CallbackManagerForToolRun
 from langchain_core.tools import BaseTool, BaseToolkit, ToolException
+from langchain_core.tools.base import ArgsSchema
 from langchain_core.utils import secret_from_env
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, create_model
 
@@ -48,6 +49,15 @@ class SpicrawlAPITool(_SpicrawlTool):
     returns_secret: bool = False
     """The output holds a secret. Left out of the toolkit by default."""
     max_chars: int = 500_000
+
+    @property
+    def tool_call_schema(self) -> ArgsSchema:
+        """The arguments as declared.
+
+        LangChain's own copy of the schema loses ``from``, a Python keyword.
+        """
+        assert self.args_schema is not None
+        return self.args_schema
 
     def _run(self, run_manager: CallbackManagerForToolRun | None = None, **args: Any) -> str:
         try:

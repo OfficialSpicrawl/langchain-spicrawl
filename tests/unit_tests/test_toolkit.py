@@ -5,6 +5,7 @@ import httpx
 import pytest
 import respx
 from langchain_core.tools import BaseTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import ValidationError
 
 from langchain_spicrawl import SpicrawlToolkit
@@ -50,6 +51,10 @@ def test_every_schema_builds_for_a_model() -> None:
         schema: Any = item.tool_call_schema
         schema.model_json_schema()
     assert "from" in tool("spicrawl_usage").args
+    function = convert_to_openai_tool(tool("spicrawl_usage"))["function"]
+    assert function["name"] == "spicrawl_usage"
+    assert "Billing-grade" in function["description"]
+    assert "from" in function["parameters"]["properties"]
 
 
 def test_unknown_argument_is_refused() -> None:
