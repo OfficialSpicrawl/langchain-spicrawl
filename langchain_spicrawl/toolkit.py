@@ -68,7 +68,7 @@ def _arg(kind: Any, description: str, default: Any = None, **limits: Any) -> tup
     return kind, Field(default, description=description, **limits)
 
 
-def _schema(name: str, **fields: tuple[Any, Any]) -> type[BaseModel]:
+def _schema(name: str, /, **fields: tuple[Any, Any]) -> type[BaseModel]:
     model = create_model(f"{name}_args", __base__=_Closed, **cast(Any, fields))
     return cast("type[BaseModel]", model)
 
