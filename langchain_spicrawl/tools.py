@@ -194,10 +194,10 @@ class SpicrawlScrapeInput(_Closed):
     render: bool | None = Field(
         default=None,
         description=(
-            "Force JavaScript rendering. Leave it unset: without it the call runs mode=auto, which "
-            "tries a plain fetch, then JavaScript rendering, then a full browser, and bills "
-            "only the step that returned the page. true turns mode=auto off; "
-            "false forces a plain fetch."
+            "Leave it unset: the call then tries a plain fetch, then JavaScript rendering, then a "
+            "full browser, only when the step before was blocked or empty, and bills the step "
+            "that returned the page (fetch 1 credit, JavaScript 1, full browser 2). "
+            "false forces a plain fetch only. true forces JavaScript rendering at 3 credits."
         ),
     )
     format: Literal["markdown", "text", "html", "json", "pdf"] | None = Field(
@@ -352,8 +352,9 @@ class SpicrawlScrapeTool(_SpicrawlTool):
     description: str = (
         "Retrieve a web page and return its content as markdown (default), text, HTML, a JSON "
         "envelope or a printed PDF. By default it runs mode=auto: a plain fetch, then JavaScript "
-        "rendering, then a full browser when needed, billing only the step that returned the page; "
-        "leave render unset unless you know the page needs JavaScript. Extract structured data "
+        "rendering, then a full browser, climbing only when the step before was blocked or empty "
+        "and billing only the step that returned the page; pages built by JavaScript need no "
+        "setting, so leave render unset. Extract structured data "
         "with extract (CSS selectors) or autoparse, return links, or take a screenshot. Each "
         "successful call is billed in credits. With the defaults it only reads the page. A method "
         "other than GET, HEAD or OPTIONS, and actions that click, fill or run scripts, can change "
