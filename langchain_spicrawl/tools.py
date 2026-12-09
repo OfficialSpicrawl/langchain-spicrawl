@@ -194,10 +194,11 @@ class SpicrawlScrapeInput(_Closed):
     render: bool | None = Field(
         default=None,
         description=(
-            "Force JavaScript rendering. Leave it unset: without it the call runs mode=auto, which "
-            "tries a plain fetch, then JavaScript rendering, then a full browser, and bills "
-            "only the step that returned the page. true turns mode=auto off; "
-            "false forces a plain fetch."
+            "Leave it unset for normal and blocked pages: the call tries a plain fetch, then "
+            "JavaScript rendering, then a full browser, only when the step before was blocked or "
+            "empty (fetch 1 credit, JavaScript 1, full browser 2). Set true when the page loads part "
+            "of its content with scripts, or you need wait_for, actions or screenshot: it forces "
+            "JavaScript rendering and costs 1 credit. false forces a plain fetch only."
         ),
     )
     format: Literal["markdown", "text", "html", "json", "pdf"] | None = Field(
@@ -352,8 +353,9 @@ class SpicrawlScrapeTool(_SpicrawlTool):
     description: str = (
         "Retrieve a web page and return its content as markdown (default), text, HTML, a JSON "
         "envelope or a printed PDF. By default it runs mode=auto: a plain fetch, then JavaScript "
-        "rendering, then a full browser when needed, billing only the step that returned the page; "
-        "leave render unset unless you know the page needs JavaScript. Extract structured data "
+        "rendering, then a full browser, climbing only when the step before was blocked or empty "
+        "and billing only the step that returned the page; leave render unset, and set it true "
+        "when the page loads part of its content with scripts (1 credit). Extract structured data "
         "with extract (CSS selectors) or autoparse, return links, or take a screenshot. Each "
         "successful call is billed in credits. With the defaults it only reads the page. A method "
         "other than GET, HEAD or OPTIONS, and actions that click, fill or run scripts, can change "
@@ -380,7 +382,13 @@ class SpicrawlScrapeTool(_SpicrawlTool):
         body = {**self.scrape_options, **args, "response_format": fmt}
         if render is not None:
             body["js_render"] = render
-        if body.get("screenshot"):
+        # these need a rendered page; mode=auto would stay on a plain fetch for a page that has content
+        browser_only = ("wait_for", "actions", "block_resources", "network_capture", "scroll_pages")
+        if body.get("screenshot") or (
+            render is None
+            and not any(k in body for k in ("js_render", "mode", "stealth"))
+            and any(body.get(k) for k in browser_only)
+        ):
             body["js_render"] = True
         # The API refuses mode=auto with js_render; a body, a session and a write are not escalated.
         if not any(
