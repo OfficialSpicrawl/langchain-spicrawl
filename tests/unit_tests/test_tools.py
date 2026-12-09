@@ -49,6 +49,18 @@ def test_invoke_returns_markdown() -> None:
 
 
 @respx.mock
+def test_browser_only_options_turn_render_on_not_auto() -> None:
+    route = respx.post(API).mock(return_value=httpx.Response(200, text=PAGE, headers=OK))
+    tool = SpicrawlScrapeTool()
+    tool.invoke({"url": "https://example.com", "wait_for": ".x"})
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["js_render"] is True
+    assert "mode" not in sent
+    tool.invoke({"url": "https://example.com", "wait_for": ".x", "render": False})
+    assert json.loads(route.calls.last.request.content)["js_render"] is False
+
+
+@respx.mock
 def test_render_argument_reaches_the_api_and_turns_auto_off() -> None:
     route = respx.post(API).mock(return_value=httpx.Response(200, text=PAGE, headers=OK))
     SpicrawlScrapeTool().invoke({"url": "https://example.com", "render": True})

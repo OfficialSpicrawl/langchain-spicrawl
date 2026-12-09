@@ -61,7 +61,7 @@ class SpicrawlLoader(BaseLoader):
 
             loader = SpicrawlLoader(
                 ["https://example.com", "https://example.org"],
-                scrape_options={"mode": "auto", "wait_for": ".content"},
+                scrape_options={"js_render": True, "wait_for": ".content"},
             )
 
     Lazy load:
@@ -78,7 +78,8 @@ class SpicrawlLoader(BaseLoader):
     With no engine options a page runs ``mode=auto``: a plain fetch, then JavaScript rendering,
     then a full browser, only when the step before was blocked or empty. It costs 1 credit for a
     fetch, 1 for JavaScript and 2 for a full browser; failures cost 0. ``js_render=False`` forces
-    a plain fetch and ``js_render=True`` forces JavaScript rendering at 3 credits. Pages are fetched one after the other;
+    a plain fetch and ``js_render=True`` forces JavaScript rendering (1 credit), for a page that loads part of its
+    content with scripts. Pages are fetched one after the other;
     for thousands of URLs use the Spicrawl batch API.
 
     Metadata keys: ``source`` (the URL you passed), ``title`` (first ``#`` heading),

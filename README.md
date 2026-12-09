@@ -46,16 +46,16 @@ print(docs[0].metadata)
 #  'cache_state': 'hit', 'request_id': '01M4QYNXGPFF9VRGS64F0JE092'}
 ```
 
-`lazy_load()`, `aload()` and `alazy_load()` work too. Pages built by JavaScript need no setting: with no engine options the
-loader runs `mode=auto`, a plain fetch, then JavaScript rendering, then a full browser. Any other
+`lazy_load()`, `aload()` and `alazy_load()` work too. With no engine options the loader runs `mode=auto`: a plain fetch, then JavaScript rendering,
+then a full browser, only when the step before was blocked or empty. A page that loads part of its
+content with scripts stays on the fetch, so set `"js_render": True` for it. Any other
 `POST /v1/scrape` option goes in `scrape_options`. Browser-only options such as `wait_for`,
-`actions` or `screenshot` are refused with 400 unless you also set `"mode": "auto"` (which climbs
-only as far as needed) or `"js_render": True`:
+`actions` or `screenshot` are refused with 400 unless you also set `"js_render": True`:
 
 ```python
 loader = SpicrawlLoader(
     "https://example.com/pricing",
-    scrape_options={"mode": "auto", "wait_for": ".plans", "exclude_tags": ["nav", "footer"]},
+    scrape_options={"js_render": True, "wait_for": ".plans", "exclude_tags": ["nav", "footer"]},
     continue_on_failure=True,  # log and skip a URL that fails instead of raising
 )
 ```
@@ -125,7 +125,7 @@ The model sees the `POST /v1/scrape` options: `url`, `render`, `format` (`markdo
 `screenshot*`, `actions`, `network_capture`, `method`, `body`, `custom_headers`, `session_id`,
 `proxy`, `cache`, `wait*` and more. Unless it picks a rendering tier, the call runs `mode=auto`: a plain fetch, then JavaScript
 rendering, then a full browser, climbing only when the step before was blocked or empty.
-`render=false` forces a plain fetch; `render=true` forces JavaScript rendering.
+`render=false` forces a plain fetch; `render=true` forces JavaScript rendering, which a page that loads part of its content with scripts needs. The tool sets it itself when `wait_for`, `actions`, `block_resources`, `network_capture` or `scroll_pages` is given and `render` is not.
 A `method` other than GET, HEAD or OPTIONS, and `actions` that click or fill, can change state on the
 target site. Screenshot and PDF bytes are on `ToolMessage.artifact`, not in the model's context.
 
@@ -273,7 +273,7 @@ prefer it to start, status and pages.
 
 - With no engine options a scrape runs `mode=auto`: a fetch costs 1 credit, JavaScript rendering 1
   and a full browser 2, and only the step that returned the page is billed. `js_render: true` forces
-  JavaScript rendering and costs 3; `js_render: false` forces a plain fetch. Failures cost 0. A cached result is billed at
+  JavaScript rendering and costs 1; `js_render: false` forces a plain fetch. Failures cost 0. A cached result is billed at
   the price of the fetch that stored it. See [Credits](https://docs.spicrawl.com/credits).
 - Only errors the API marks `retryable` are retried, after `Retry-After`. A dropped connection is never
   retried, because the scrape may already have run and been billed. Reading a crawl's status and pages
