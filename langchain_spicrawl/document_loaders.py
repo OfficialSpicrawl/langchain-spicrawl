@@ -61,7 +61,7 @@ class SpicrawlLoader(BaseLoader):
 
             loader = SpicrawlLoader(
                 ["https://example.com", "https://example.org"],
-                scrape_options={"wait_for": ".content"},
+                scrape_options={"mode": "auto", "wait_for": ".content"},
             )
 
     Lazy load:

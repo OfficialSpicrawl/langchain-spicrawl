@@ -48,12 +48,14 @@ print(docs[0].metadata)
 
 `lazy_load()`, `aload()` and `alazy_load()` work too. Pages built by JavaScript need no setting: with no engine options the
 loader runs `mode=auto`, a plain fetch, then JavaScript rendering, then a full browser. Any other
-`POST /v1/scrape` option goes in `scrape_options`:
+`POST /v1/scrape` option goes in `scrape_options`. Browser-only options such as `wait_for`,
+`actions` or `screenshot` are refused with 400 unless you also set `"mode": "auto"` (which climbs
+only as far as needed) or `"js_render": True`:
 
 ```python
 loader = SpicrawlLoader(
     "https://example.com/pricing",
-    scrape_options={"wait_for": ".plans", "exclude_tags": ["nav", "footer"]},
+    scrape_options={"mode": "auto", "wait_for": ".plans", "exclude_tags": ["nav", "footer"]},
     continue_on_failure=True,  # log and skip a URL that fails instead of raising
 )
 ```

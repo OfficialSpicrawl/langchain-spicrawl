@@ -197,7 +197,8 @@ class SpicrawlScrapeInput(_Closed):
             "Leave it unset: the call then tries a plain fetch, then JavaScript rendering, then a "
             "full browser, only when the step before was blocked or empty, and bills the step "
             "that returned the page (fetch 1 credit, JavaScript 1, full browser 2). "
-            "false forces a plain fetch only. true forces JavaScript rendering at 3 credits."
+            "false forces a plain fetch only (not with wait_for, actions or screenshot). true forces "
+            "JavaScript rendering at 3 credits."
         ),
     )
     format: Literal["markdown", "text", "html", "json", "pdf"] | None = Field(
